@@ -11,12 +11,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Locate Gradle project
+        run: |
+          F=$(find . -name settings.gradle.kts -not -path './.git/*' | head -n1)
+          if [ -z "$F" ]; then
+            echo "::error::settings.gradle.kts не найден в репозитории"; exit 1
+          fi
+          DIR=$(dirname "$F")
+          echo "Проект найден в: $DIR"
+          echo "PROJ=$DIR" >> "$GITHUB_ENV"
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
 
       - name: Download Stockfish (Android arm64)
+        working-directory: ${{ env.PROJ }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -33,7 +44,6 @@ jobs:
           done
           cd ..
           find sf -type f
-          # берём самый большой файл из распакованного: это и есть бинарник движка
           BIN=$(find sf -type f ! -name '*.gz' ! -name '*.tar' ! -name '*.tgz' -printf '%s %p\n' | sort -rn | head -n1 | cut -d' ' -f2-)
           echo "Использую: $BIN"
           cp "$BIN" app/src/main/jniLibs/arm64-v8a/libstockfish.so
@@ -45,10 +55,11 @@ jobs:
           gradle-version: 8.7
 
       - name: Build debug APK
+        working-directory: ${{ env.PROJ }}
         run: gradle assembleDebug --stacktrace
 
       - uses: actions/upload-artifact@v4
         with:
           name: ChessAssist-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJ }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
