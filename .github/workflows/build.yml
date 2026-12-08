@@ -1,0 +1,65 @@
+name: Build debug APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show repo layout
+        run: |
+          pwd
+          ls -la
+          ls -la app/src/main || echo "!!! папка app/ не найдена в корне репозитория"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Download Stockfish (Android arm64)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -x
+          mkdir -p sf app/src/main/jniLibs/arm64-v8a
+          if [ -f app/src/main/jniLibs/arm64-v8a/libstockfish.so ]; then
+            echo "libstockfish.so уже есть, пропускаю скачивание"; exit 0
+          fi
+          gh release view --repo official-stockfish/Stockfish --json assets -q '.assets[].name' || true
+          NAME=$(gh release view --repo official-stockfish/Stockfish --json assets -q '.assets[].name' \
+                 | grep -i android | grep -i armv8 | grep -vi dotprod | head -n1 || true)
+          if [ -z "$NAME" ]; then
+            echo "::error::Не нашёл android-armv8 сборку в релизах Stockfish."
+            exit 1
+          fi
+          gh release download --repo official-stockfish/Stockfish --pattern "$NAME" --dir sf
+          cd sf
+          for f in *.tar *.tar.gz *.tgz *.zip; do
+            [ -e "$f" ] || continue
+            case "$f" in *.zip) unzip -o "$f" ;; *) tar -xf "$f" ;; esac
+          done
+          cd ..
+          BIN=$(find sf -type f -iname 'stockfish*android*' ! -name '*.tar*' ! -name '*.zip' | head -n1)
+          [ -z "$BIN" ] && BIN=$(find sf -type f -iname 'stockfish*' ! -name '*.tar*' ! -name '*.zip' ! -name '*.txt' ! -name '*.md' | head -n1)
+          echo "Использую: $BIN"
+          cp "$BIN" app/src/main/jniLibs/arm64-v8a/libstockfish.so
+          chmod +x app/src/main/jniLibs/arm64-v8a/libstockfish.so
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChessAssist-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
